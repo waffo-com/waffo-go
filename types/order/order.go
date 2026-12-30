@@ -168,6 +168,7 @@ type PaymentInfo struct {
 	MerchantInitiatedMode    string `json:"merchantInitiatedMode,omitempty"`
 	ReceiptTemplateID        string `json:"receiptTemplateId,omitempty"`
 	SetupFutureUsage         *bool  `json:"setupFutureUsage,omitempty"`
+	RestrictAccessToken      *bool  `json:"restrictAccessToken,omitempty"`
 }
 
 // GoodsInfo represents goods information.

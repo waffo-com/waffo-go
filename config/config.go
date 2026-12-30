@@ -9,7 +9,7 @@ import (
 )
 
 // SDK version
-const SDKVersion = "2.4.0"
+const SDKVersion = "2.5.0"
 
 // WaffoConfig contains the configuration for the Waffo SDK.
 type WaffoConfig struct {

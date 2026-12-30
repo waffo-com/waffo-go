@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-24
+
+### Added
+
+- Call `Resume` on the subscription resource to revoke a scheduled cancellation before it takes effect. Check the resulting schedule with subscription inquiry.
+- Register `OnSubscriptionUpdate` for price changes and `OnSubscriptionCancellationSchedule` for scheduled cancellation changes. Existing exact-name registrations remain supported.
+- Supply ordered access tokens and `restrictAccessToken` for checkout. An explicit false value allows other payment methods.
+- Read original amounts and MPP receipts on payments, merchant and subscription details on refunds, and cancellation reasons and schedules on subscription notifications.
+- Use `SubscriptionStatusPlatformCancelled` to distinguish a platform cancellation.
+
+### Upgrade notes
+
+- Switch unkeyed literals for `order.PaymentInfo`, `core.PaymentNotificationResult`, `core.RefundNotificationResult` and `core.SubscriptionNotificationResult` to named fields before upgrading. The new fields change the positional layout.
+
 ## [2.4.0] - 2026-11-25
 
 ### Added

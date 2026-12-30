@@ -284,6 +284,21 @@ type CancelSubscriptionData struct {
 	ScheduledCancelAt      string `json:"scheduledCancelAt,omitempty"`
 }
 
+// ResumeSubscriptionParams represents the parameters for revoking a scheduled cancellation.
+type ResumeSubscriptionParams struct {
+	SubscriptionID string            `json:"subscriptionId"`
+	MerchantID     string            `json:"merchantId,omitempty"`
+	ExtraParams    types.ExtraParams `json:"extraParams,omitempty"`
+}
+
+// ResumeSubscriptionData represents the response data for subscription resumption.
+type ResumeSubscriptionData struct {
+	MerchantSubscriptionID string `json:"merchantSubscriptionId,omitempty"`
+	SubscriptionRequest    string `json:"subscriptionRequest,omitempty"`
+	SubscriptionID         string `json:"subscriptionId,omitempty"`
+	SubscriptionStatus     string `json:"subscriptionStatus,omitempty"`
+}
+
 // ManageSubscriptionParams represents the parameters for managing a subscription.
 type ManageSubscriptionParams struct {
 	SubscriptionID      string            `json:"subscriptionId,omitempty"`

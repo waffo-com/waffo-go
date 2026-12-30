@@ -954,6 +954,72 @@ func TestReadmeDemo_WebhookHandler(t *testing.T) {
 	t.Log("WebhookHandler README demo tests passed")
 }
 
+func TestReadmeDemoOffline_SubscriptionNotifications(t *testing.T) {
+	client, _ := newOfflineDemoClient(t, nil)
+	cfg := client.GetConfig()
+	for _, event := range []string{"SUBSCRIPTION_UPDATE_NOTIFICATION", "SUBSCRIPTION_CANCELLATION_SCHEDULE_NOTIFICATION"} {
+		t.Run(event, func(t *testing.T) {
+			handler := client.Webhook()
+			fields := `"amount":"15.00"`
+			if event == "SUBSCRIPTION_CANCELLATION_SCHEDULE_NOTIFICATION" {
+				fields = `"scheduledCancelAt":"2030-02-01T00:00:00Z"`
+			}
+			body := fmt.Sprintf(`{"eventType":%q,"result":{"subscriptionId":"S-1","subscriptionStatus":"ACTIVE",%s}}`, event, fields)
+			signature := utils.MustSign(body, cfg.PrivateKey)
+			unregistered := handler.HandleWebhook(body, signature)
+			if unregistered.Success || unregistered.ResponseBody != `{"message":"failed"}` ||
+				!utils.Verify(unregistered.ResponseBody, unregistered.ResponseSignature, cfg.WaffoPublicKey) {
+				t.Fatalf("expected signed failure before registration: %+v", unregistered)
+			}
+
+			rawCalls := 0
+			legacy := func(raw json.RawMessage) error {
+				rawCalls++
+				if string(raw) != body {
+					t.Errorf("legacy callback got %s, want %s", raw, body)
+				}
+				return nil
+			}
+			if _, err := handler.OnEvent(event, legacy); err != nil {
+				t.Fatal(err)
+			}
+			var update *core.SubscriptionUpdateNotification
+			var schedule *core.SubscriptionCancellationScheduleNotification
+			handler.OnSubscriptionUpdate(func(n *core.SubscriptionUpdateNotification) {
+				update = n
+			}).OnSubscriptionCancellationSchedule(func(n *core.SubscriptionCancellationScheduleNotification) {
+				schedule = n
+			})
+			handler.OnSubscriptionUpdate(nil).OnSubscriptionCancellationSchedule(nil)
+			if result := handler.HandleWebhook(body, "invalid"); result.Success || update != nil || schedule != nil || rawCalls != 0 {
+				t.Fatal("invalid signature must not reach a callback")
+			}
+			result := handler.HandleWebhook(body, signature)
+			if !result.Success || rawCalls != 0 || result.ResponseBody != `{"message":"success"}` ||
+				!utils.Verify(result.ResponseBody, result.ResponseSignature, cfg.WaffoPublicKey) {
+				t.Fatalf("typed handler must replace legacy registration: result=%+v rawCalls=%d", result, rawCalls)
+			}
+			if event == "SUBSCRIPTION_UPDATE_NOTIFICATION" {
+				if schedule != nil || update == nil || update.EventType != event || update.Result == nil ||
+					update.Result.SubscriptionID != "S-1" || update.Result.Amount != "15.00" {
+					t.Fatalf("unexpected update callback: %+v", update)
+				}
+			} else if update != nil || schedule == nil || schedule.EventType != event || schedule.Result == nil ||
+				schedule.Result.SubscriptionID != "S-1" || schedule.Result.ScheduledCancelAt != "2030-02-01T00:00:00Z" {
+				t.Fatalf("unexpected cancellation schedule callback: %+v", schedule)
+			}
+
+			update, schedule = nil, nil
+			if _, err := handler.OnEvent(event, legacy); err != nil {
+				t.Fatal(err)
+			}
+			if result := handler.HandleWebhook(body, signature); !result.Success || rawCalls != 1 || update != nil || schedule != nil {
+				t.Fatalf("legacy registration must replace typed handler: result=%+v rawCalls=%d", result, rawCalls)
+			}
+		})
+	}
+}
+
 // TestReadmeDemo_WebhookHandler_StatusConstants verifies that status constants are accessible
 // and have the expected values documented in openapi.json.
 // This test does not require sandbox credentials.
@@ -994,6 +1060,7 @@ func TestReadmeDemo_WebhookHandler_StatusConstants(t *testing.T) {
 		"MERCHANT_CANCELLED":     core.SubscriptionStatusMerchantCancelled,
 		"USER_CANCELLED":         core.SubscriptionStatusUserCancelled,
 		"CHANNEL_CANCELLED":      core.SubscriptionStatusChannelCancelled,
+		"PLATFORM_CANCELLED":     core.SubscriptionStatusPlatformCancelled,
 		"EXPIRED":                core.SubscriptionStatusExpired,
 	}
 	for expected, actual := range subscriptionStatuses {

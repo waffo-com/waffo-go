@@ -470,7 +470,7 @@ func readmeContextParameter(source string) string {
 
 func unusedReadmeVariables(source string) string {
 	var lines []string
-	for _, variable := range []string{"resp", "err", "client", "cfg", "handler", "transport"} {
+	for _, variable := range []string{"resp", "err", "client", "cfg", "handler", "transport", "cit", "mit"} {
 		if strings.Contains(source, variable+", err :=") || strings.Contains(source, variable+" :=") {
 			lines = append(lines, "    _ = "+variable)
 		}

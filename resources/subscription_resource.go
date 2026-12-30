@@ -41,6 +41,11 @@ func (r *SubscriptionResource) Cancel(ctx context.Context, params *subscription.
 	return core.PostWithResponse[subscription.CancelSubscriptionData](r.httpClient, ctx, r.GetPath("/cancel"), params, opts)
 }
 
+// Resume revokes a scheduled subscription cancellation.
+func (r *SubscriptionResource) Resume(ctx context.Context, params *subscription.ResumeSubscriptionParams, opts *config.RequestOptions) (*core.ApiResponse[subscription.ResumeSubscriptionData], error) {
+	return core.PostWithResponse[subscription.ResumeSubscriptionData](r.httpClient, ctx, r.GetPath("/resume"), params, opts)
+}
+
 // Manage gets the subscription management URL.
 func (r *SubscriptionResource) Manage(ctx context.Context, params *subscription.ManageSubscriptionParams, opts *config.RequestOptions) (*core.ApiResponse[subscription.ManageSubscriptionData], error) {
 	resp, err := core.PostWithResponse[subscription.ManageSubscriptionData](r.httpClient, ctx, r.GetPath("/manage"), params, opts)

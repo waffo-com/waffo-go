@@ -1,6 +1,6 @@
 # Waffo Go SDK
 
-<!-- Synced with waffo-sdk/README_CN.md @ commit edb0a71 -->
+<!-- Synced with waffo-sdk/README_CN.md @ commit 990c7d1 -->
 
 [English](README.md) | **中文**
 
@@ -359,6 +359,26 @@ resp, err := client.Order().Create(ctx, &order.CreateOrderParams{
 }, nil)
 ```
 
+<!-- sdk-sync:start:%E6%8C%89%E9%A1%BA%E5%BA%8F%E4%BC%A0%E5%85%A5%E5%A4%9A%E4%B8%AA%E6%94%AF%E4%BB%98%20Token -->
+#### 按顺序传入多个支付 Token
+
+在创建一次性支付订单时，按场景选一个对象传入 `paymentInfo`。`userPaymentAccessToken` 可按优先顺序传 1–4 个逗号分隔的 Token，总长最多 512 个字符。
+
+- 用户发起支付（CIT）时，默认只能使用传入的卡。示例 `cit` 显式设置 `restrictAccessToken` 为 `false`，收银台先展示传入的卡，也允许其他支付方式。
+- 商户发起扣款（MIT）时，示例 `mit` 使用非定期扣款。服务端按序尝试，忽略上述开关。商户只需发起一次创建请求。
+
+```go
+tokens := "token-A,token-B"
+restrict := false
+cit := &order.PaymentInfo{
+    ProductName: "ONE_TIME_PAYMENT", UserPaymentAccessToken: tokens, RestrictAccessToken: &restrict,
+}
+mit := &order.PaymentInfo{
+    ProductName: "ONE_TIME_PAYMENT", UserPaymentAccessToken: tokens, MerchantInitiatedMode: "unscheduled",
+}
+```
+<!-- sdk-sync:end:%E6%8C%89%E9%A1%BA%E5%BA%8F%E4%BC%A0%E5%85%A5%E5%A4%9A%E4%B8%AA%E6%94%AF%E4%BB%98%20Token -->
+
 #### 查询订单
 
 ```go
@@ -694,6 +714,7 @@ handler := client.Webhook().
     })
 ```
 
+<!-- sdk-sync:start:Webhook%20%E9%80%9A%E7%9F%A5%E7%B1%BB%E5%9E%8B -->
 ### 通知类型
 
 | 事件类型 | 处理方法 | 说明 |
@@ -703,7 +724,11 @@ handler := client.Webhook().
 | `SUBSCRIPTION_STATUS_NOTIFICATION` | `onSubscriptionStatus()` | 订阅状态变更通知（订阅主记录状态变化时触发） |
 | `SUBSCRIPTION_PERIOD_CHANGED_NOTIFICATION` | `onSubscriptionPeriodChanged()` | 订阅周期变更通知（每个周期的最终结果） |
 | `SUBSCRIPTION_CHANGE_NOTIFICATION` | `onSubscriptionChange()` | 订阅变更（升降级）结果通知 |
+| `SUBSCRIPTION_UPDATE_NOTIFICATION` | `onSubscriptionUpdate()` | 订阅调价 |
+| `SUBSCRIPTION_CANCELLATION_SCHEDULE_NOTIFICATION` | `onSubscriptionCancellationSchedule()` | 预约、改期或撤销取消 |
+<!-- sdk-sync:end:Webhook%20%E9%80%9A%E7%9F%A5%E7%B1%BB%E5%9E%8B -->
 
+<!-- sdk-sync:start:%E8%AE%A2%E9%98%85%E9%80%9A%E7%9F%A5%E7%B1%BB%E5%9E%8B%E8%AF%B4%E6%98%8E -->
 ### 订阅通知类型说明
 
 | 通知类型 | 触发条件 | 范围 | 包含重试事件 | 典型用途 |
@@ -711,7 +736,11 @@ handler := client.Webhook().
 | `SUBSCRIPTION_STATUS_NOTIFICATION` | 订阅主记录状态变化 | 订阅级别 | 否 | 跟踪订阅生命周期：首次支付成功激活(ACTIVE)、取消(MERCHANT_CANCELLED, CHANNEL_CANCELLED)、首次支付失败关闭(CLOSE)等 |
 | `SUBSCRIPTION_PERIOD_CHANGED_NOTIFICATION` | 订阅周期达到最终状态 | 周期级别 | 否（仅最终结果） | 只需要每个周期的最终结果，不需要中间重试事件 |
 | `SUBSCRIPTION_CHANGE_NOTIFICATION` | 订阅变更（升降级）完成 | 变更请求级别 | 否（仅最终结果） | 跟踪订阅变更结果：SUCCESS 或 CLOSED |
+| `SUBSCRIPTION_UPDATE_NOTIFICATION` | 订阅调价 | 订阅级别 | 否 | 核对金额，区分升降级 |
+| `SUBSCRIPTION_CANCELLATION_SCHEDULE_NOTIFICATION` | 预约、改期或撤销取消 | 订阅级别 | 否 | 核对 `scheduledCancelAt`，撤销后可缺省 |
 | `PAYMENT_NOTIFICATION` | 每次支付订单 | 支付订单级别 | 是（包含所有重试） | 需要每次支付尝试的完整详情，包括失败原因、时间戳、重试详情 |
+
+调价和取消预约变化时订阅可保持 `ACTIVE`。这两类通知不触发状态回调。已按名称注册的回调仍然生效，同一事件最后注册的方法生效。未注册时返回签名失败应答。
 
 > **选择指南**:
 > - 如果只关心订阅激活/取消，使用 `SUBSCRIPTION_STATUS_NOTIFICATION`
@@ -725,9 +754,12 @@ handler := client.Webhook().
 > - `SUBSCRIPTION_STATUS_NOTIFICATION`: 原订阅状态变更为 `MERCHANT_CANCELLED` 时触发
 > - `SUBSCRIPTION_STATUS_NOTIFICATION`: 新订阅状态变更为 `ACTIVE` 时触发
 > - `PAYMENT_NOTIFICATION`: 如果升级需要补差价付款时触发
+<!-- sdk-sync:end:%E8%AE%A2%E9%98%85%E9%80%9A%E7%9F%A5%E7%B1%BB%E5%9E%8B%E8%AF%B4%E6%98%8E -->
 
 <!-- sdk-sync:start:Webhook%20%E9%80%9A%E7%9F%A5%E8%BD%BD%E8%8D%B7%E7%A4%BA%E4%BE%8B -->
 ### Webhook 通知载荷示例
+
+支付结果可含 `originalAmount`、`mppInfo`。退款结果可含 `merchantId`、`merchantUserId`、`subscriptionInfo`。订阅通知可含 `scheduledCancelAt`，平台取消时可读取 `PLATFORM_CANCELLED` 及 `cancelReason`。
 
 以下示例展示各通知类型的实际载荷结构。
 
@@ -1015,6 +1047,7 @@ if !resp.IsSuccess() {
 | **D** | 风控相关 | 风控拒绝 |
 | **E** | 未知状态 | 服务器返回未知状态 |
 
+<!-- sdk-sync:start:%E5%AE%8C%E6%95%B4%E9%94%99%E8%AF%AF%E7%A0%81%E8%A1%A8 -->
 ### 完整错误码表
 
 #### SDK 内部错误 (Sxxxx)
@@ -1060,8 +1093,10 @@ if !resp.IsSuccess() {
 | `A0022` | 存在多个产品，需指定产品名称 | 400 |
 | `A0023` | Token 已过期，无法创建订单 | 400 |
 | `A0024` | 汇率已过期，无法处理订单 | 400 |
+| `A0025` | 周期数必须大于 1 | 400 |
 | `A0026` | 不支持的结账语言 | 400 |
 | `A0027` | 退款次数已达上限（50次） | 400 |
+| `A0028` | 订阅仍在处理中或已失败，管理 URL 不可用 | 400 |
 | `A0029` | 商户提供的卡数据无效 | 400 |
 | `A0030` | 卡 BIN 未找到 | 400 |
 | `A0031` | 不支持的卡组织或卡类型 | 400 |
@@ -1074,7 +1109,63 @@ if !resp.IsSuccess() {
 | `A0038` | MIT 交易需要已验证的用户支付 Token | 400 |
 | `A0039` | 订单已被拒付预防服务退款 | 400 |
 | `A0040` | 订单不能并发创建 | 400 |
+| `A0041` | 拒付不存在 | 400 |
+| `A0042` | 拒付状态已是最终状态 | 400 |
+| `A0043` | 当前状态不允许提交证据 | 400 |
+| `A0044` | 文件不存在 | 400 |
 | `A0045` | MIT 交易无法处理，tokenId 状态未验证 | 400 |
+| `A0046` | 访问被拒绝：请求 IP 不在白名单中 | 401 |
+| `A0047` | 收银台页面语言格式无效；必须符合 IETF BCP 47：两位 ISO 639-1 语言代码、可选四位 ISO 15924 文字代码，以及可选两位 ISO 3166-1 alpha-2 地区代码 | 400 |
+| `A0048` | 上一次套餐变更仍在支付中；请等待支付流程结束后再切换套餐 | 400 |
+| `A0049` | 上一次套餐变更正在取消；请稍后重试 | 400 |
+| `A0050` | 上一次套餐变更已支付成功；请基于最新生效套餐发起新的变更 | 400 |
+| `A0051` | 申报税额与该订单计算出的税额不一致 | 400 |
+| `A0052` | 没有可用支付方式支持该订单的申报税额 | 400 |
+| `A0053` | 缺少校验申报税额所需的账单信息 | 400 |
+| `A0054` | 该订阅已有另一个套餐变更请求正在处理中；请稍后重试 | 400 |
+| `A0055` | 订阅正在修改中；请稍后重试 | 400 |
+| `A0056` | `scheduledCancelAt` 必须晚于当前时间，且不晚于订阅结束时间 | 400 |
+| `A0058` | 该订阅已有计划取消；请先恢复订阅，再修改套餐或金额 | 400 |
+| `A0059` | 该订阅已有计划取消；请先恢复订阅，再立即取消 | 400 |
+| `A0060` | 计划取消已到达生效时间，无法再重新排期 | 400 |
+| `A0061` | 商户无权发起 MIT | 400 |
+| `A0062` | 该订阅不支持计划取消 | 400 |
+| `A0063` | 支付会话无效或已过期，请创建新会话 | 400 |
+| `A0064` | 该支付请求号已有订单，请使用新的请求号创建会话 | 400 |
+| `A0065` | 确认令牌已失效，请重新加载支付会话后重试 | 400 |
+| `A0066` | 该支付会话已提交，请创建新会话 | 400 |
+| `A0067` | 缺少必填字段，请补全后重试 | 400 |
+| `A0068` | 创建支付会话时不得发送卡数据和钱包支付令牌，Element SDK 会在确认支付时提交这些信息 | 400 |
+| `A0069` | 该支付方式不支持支付前校验 | 400 |
+| `A0070` | 支付会话的价格已变化，请刷新会话后重试 | 400 |
+| `A0071` | 智能体支付凭据无效或与订单不匹配。请勿使用相同凭据重试。 | 400 |
+| `A0072` | 智能体支付凭据已过期。请请求新的支付挑战后重试。 | 400 |
+| `A0073` | 本期上一笔还款仍在支付中。请等待支付流程结束后再发起新的还款。 | 400 |
+| `A0074` | 本期上一笔还款正在取消中。请稍后重试。 | 400 |
+| `A0075` | 本期上一笔还款已支付成功。本期无需再还款。 | 400 |
+| `A0076` | 上次增购席位已支付成功，请按最新订阅金额重新发起增购 | 400 |
+| `A0077` | 上次增购席位仍在支付中，请等支付结束后再发起增购 | 400 |
+| `A0078` | 上次增购席位正在取消，请稍后重试 | 400 |
+| `A0079` | 此支付 session 没有卡支付方式，因此无法使用卡 tokenization session。 | 400 |
+| `A0080` | 该支付方式没有支持商户发起扣款（MIT）的支付渠道 | 400 |
+| `A0081` | 客户争议不存在 | 400 |
+| `A0082` | 商户无权关闭客户争议 | 400 |
+| `A0083` | 当前状态不允许关闭争议 | 400 |
+| `A0085` | 优惠资源不存在 | 400 |
+| `A0086` | 优惠资源当前状态不允许此操作 | 400 |
+| `A0087` | 优惠码已存在 | 400 |
+| `A0088` | 优惠配置或限制拒绝了该请求 | 400 |
+| `A0089` | 订阅下有正在支付的订单，暂时无法取消订阅，请稍后重试 | 400 |
+| `A0090` | 订阅正在取消，请稍后重试 | 400 |
+| `A0091` | 附件数量超限 | 400 |
+| `A0092` | 单个附件大小超限 | 400 |
+| `A0093` | 附件总大小超限 | 400 |
+| `A0094` | 不支持该附件格式 | 400 |
+| `A0095` | 客户争议正在处理中，请稍后重试 | 400 |
+| `A0096` | 清算机构正在审核此拒付，商户无需操作。审核结束后将收到结果通知 | 400 |
+| `A0097` | 下次扣款前 72 小时内无法执行此操作。请等待本次付款完成。 | 400 |
+| `A0098` | 此操作已不可用。 | 400 |
+| `A0099` | 订阅正在等待用户授权。授权完成后才能执行计划取消或恢复操作。 | 400 |
 
 #### 用户相关错误 (Bxxxxx)
 
@@ -1087,6 +1178,15 @@ if !resp.IsSuccess() {
 | `B0005` | 用户授权失败 | 400 |
 | `B0006` | 无效的手机号码 | 400 |
 | `B0007` | 无效的邮箱格式 | 400 |
+| `B0008` | Auth code 无效 | 400 |
+| `B0009` | Auth code 已过期 | 400 |
+| `B0010` | Auth code 已被使用 | 400 |
+| `B0011` | Access token 无效 | 400 |
+| `B0012` | Access token 已过期 | 400 |
+| `B0013` | Access token 不存在 | 400 |
+| `B0014` | 卡片未激活 | 400 |
+| `B0015` | 卡片已关闭 | 400 |
+| `B0016` | 卡号无效 | 400 |
 
 #### 系统相关错误 (Cxxxxx)
 
@@ -1105,6 +1205,7 @@ if !resp.IsSuccess() {
 | 错误码 | 说明 | HTTP 状态 |
 |--------|------|-----------|
 | `D0001` | 风控拒绝 | 406 |
+| `D0002` | 风控交易限额 | 406 |
 
 #### 未知状态错误 (Exxxxx)
 
@@ -1113,6 +1214,7 @@ if !resp.IsSuccess() {
 | `E0001` | 未知状态（需查询或等待回调） | 500 |
 
 > **注意**: 收到 `E0001` 错误码时，表示交易状态未知。**不要直接关闭订单**，应调用查询 API 确认实际状态，或等待 Webhook 回调通知。
+<!-- sdk-sync:end:%E5%AE%8C%E6%95%B4%E9%94%99%E8%AF%AF%E7%A0%81%E8%A1%A8 -->
 
 <!-- sdk-sync:start:%E7%8E%AF%E5%A2%83%20URL -->
 ### 环境 URL
@@ -1208,7 +1310,7 @@ func main() {
 }
 ```
 
-`WebhookEventType` 和具体内置通知类型保留已知事件目录。未知事件只有精确注册后才执行商户代码，否则返回签名失败应答。接收回调前完成注册；映射属于实例、名称区分大小写、同名后注册覆盖。内置名称使用对应专用方法；空白名称、无效回调和配置在注册时报 `S0006`，PHP 的非 callable 参数由语言抛 `TypeError`。
+`WebhookEventType` 和具体内置通知类型保留已知事件目录。未知事件只有精确注册后才执行商户代码，否则返回签名失败应答。接收回调前完成注册；映射属于实例、名称区分大小写、同名后注册覆盖。原五种事件使用对应专用方法，调价和预约取消变化也支持按名称注册。空白名称、无效回调和配置在注册时报 `S0006`，PHP 的非 callable 参数由语言抛 `TypeError`。
 
 Java、Python、PHP 扩展回调须同步完成，PHP Promise/生成器回调不受支持。Python 在注册时拒绝 async 函数，意外返回 awaitable 时失败应答；Node.js 明确支持 Promise 回调。
 
@@ -1259,14 +1361,14 @@ func main() {
 
 | 方法 | 字段 |
 |---|---|
-| 创建与查询订单 | `paymentInfo.receiptTemplateId`、`paymentInfo.setupFutureUsage`、`mppInfo`。订阅支付订单的查询响应中，`subscriptionInfo` 可包含 `merchantRequest` 和 `subscriptionEvent`。 |
+| 创建与查询订单 | `paymentInfo.receiptTemplateId`、`paymentInfo.restrictAccessToken`、`paymentInfo.setupFutureUsage`、`mppInfo`。订阅支付订单的查询响应中，`subscriptionInfo` 可包含 `merchantRequest` 和 `subscriptionEvent`。 |
 | 查询退款 | `merchantId`。 |
 | 创建订阅 | `paymentTokenData`、`userInfo.userBrowserIp`、`userInfo.userAgent`、`paymentInfo.userPaymentAccessToken`、`paymentInfo.receiptTemplateId`、`paymentInfo.payMethodCountry`。 |
 | 查询订阅、变更订阅与查询变更 | `paymentInfo.payMethodCountry`。变更请求还可以传 `paymentInfo.cashierLanguage`。订阅查询返回 `scheduledCancelAt`，传入 `paymentDetails: 1` 后，每期明细可包含 `topupDetails` 和 `repaymentDetails`。 |
 | 取消订阅 | 请求与响应中的 `scheduledCancelAt`。 |
 | 查询支付方式配置 | `payMethodDetails[].userCurrency`。 |
 
-示例使用已初始化的客户端，以及一笔订阅支付订单的收单订单号。`subscriptionEvent` 的已知值包括 `PERIOD_CHARGE` 和 `USER_ADD_PAYMENT_METHOD`。
+示例使用已初始化的客户端，以及一笔订阅支付订单的收单订单号。`subscriptionEvent` 的已知值包括 `PERIOD_CHARGE` 和 `USER_ADD_PAYMENT_METHOD`。 补差价支付通知使用 `TOPUP_CHARGE`。新增支付方式时 `period` 可以缺省。
 
 ```go
 result, err := client.Order().Inquiry(ctx, &order.InquiryOrderParams{
@@ -1283,6 +1385,21 @@ if data := result.GetData(); data != nil && data.SubscriptionInfo != nil {
 }
 ```
 <!-- sdk-sync:end:%E6%94%AF%E4%BB%98%E4%B8%8E%E8%AE%A2%E9%98%85%20API%20%E5%AD%97%E6%AE%B5 -->
+
+<!-- sdk-sync:start:%E6%92%A4%E9%94%80%E9%A2%84%E7%BA%A6%E5%8F%96%E6%B6%88 -->
+#### 撤销预约取消
+
+在预约取消生效前调用 `resume`，撤销该预约。客户端可以从配置注入 `merchantId`。有效订阅即使没有预约也会返回 `ACTIVE`。请通过查订阅确认 `scheduledCancelAt` 已清空。已取消的订阅无法通过此接口恢复。
+
+```go
+resp, err := client.Subscription().Resume(ctx, &subscription.ResumeSubscriptionParams{
+    SubscriptionID: "subscription_id",
+}, nil)
+if err != nil {
+    log.Fatal(err)
+}
+```
+<!-- sdk-sync:end:%E6%92%A4%E9%94%80%E9%A2%84%E7%BA%A6%E5%8F%96%E6%B6%88 -->
 
 ## 支持
 

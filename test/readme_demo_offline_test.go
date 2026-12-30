@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -440,6 +441,100 @@ func TestReadmeDemoOffline_CaptureOrder(t *testing.T) {
 	// The README documents CaptureRequestedAt auto-injection when not provided.
 	if _, ok := body["captureRequestedAt"]; !ok {
 		t.Fatal("captureRequestedAt was not auto-injected")
+	}
+}
+
+func TestReadmeDemoOffline_ResumeSubscription(t *testing.T) {
+	client, transport := newOfflineDemoClient(t, map[string]interface{}{
+		"subscriptionId": "S-1", "merchantSubscriptionId": "MS-1",
+		"subscriptionRequest": "REQ-1", "subscriptionStatus": "ACTIVE",
+	})
+	resp, err := client.Subscription().Resume(context.Background(), &subscription.ResumeSubscriptionParams{
+		SubscriptionID: "S-1",
+	}, nil)
+	if err != nil || !resp.IsSuccess() {
+		t.Fatalf("resume S-1 failed: err=%v response=%+v", err, resp)
+	}
+	data := resp.GetData()
+	if data == nil || data.SubscriptionID != "S-1" || data.MerchantSubscriptionID != "MS-1" ||
+		data.SubscriptionRequest != "REQ-1" || data.SubscriptionStatus != "ACTIVE" {
+		t.Fatalf("unexpected resume response: %+v", data)
+	}
+	body := transport.sentBody(t)
+	req := transport.requests[0]
+	if req.Method != "POST" || req.URL != config.Sandbox.BaseURL()+"/subscription/resume" ||
+		len(body) != 2 || body["subscriptionId"] != "S-1" || body["merchantId"] != "your-merchant-id" {
+		t.Fatalf("unexpected resume request: %s %s %v", req.Method, req.URL, body)
+	}
+	if !utils.Verify(string(req.Body), req.Headers["X-SIGNATURE"], client.GetConfig().WaffoPublicKey) {
+		t.Fatal("invalid resume request signature for S-1")
+	}
+	opts := config.NewRequestOptions().WithConnectTimeout(2300).WithReadTimeout(4500)
+	resp, err = client.Subscription().Resume(context.Background(), &subscription.ResumeSubscriptionParams{
+		SubscriptionID: "S-1", MerchantID: "explicit-merchant",
+	}, opts)
+	if err != nil || !resp.IsSuccess() || len(transport.requests) != 2 {
+		t.Fatalf("repeat resume S-1 failed: err=%v response=%+v requests=%d", err, resp, len(transport.requests))
+	}
+	req = transport.requests[1]
+	if req.ConnectTimeout != 2300 || req.ReadTimeout != 4500 || transport.sentBody(t)["merchantId"] != "explicit-merchant" {
+		t.Fatal("resume must preserve the explicit merchant and request timeouts")
+	}
+}
+
+func TestReadmeDemoOffline_MultiplePaymentTokens(t *testing.T) {
+	client, transport := newOfflineDemoClient(t, nil)
+	ctx := context.Background()
+	const tokens = "token-D,token-B,token-C,token-A"
+	restrict := false
+	for _, tc := range []struct {
+		name     string
+		restrict *bool
+		mode     string
+	}{
+		{"CIT", &restrict, ""},
+		{"MIT", nil, "unscheduled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payment := &order.PaymentInfo{
+				ProductName: "ONE_TIME_PAYMENT", UserPaymentAccessToken: tokens,
+				RestrictAccessToken: tc.restrict, MerchantInitiatedMode: tc.mode,
+			}
+			transport.data = nil
+			resp, err := client.Order().Create(ctx, &order.CreateOrderParams{
+				PaymentRequestID: "REQ-" + tc.name, MerchantOrderID: "ORDER-" + tc.name,
+				OrderCurrency: "USD", OrderAmount: "10.00", OrderDescription: "Multi-token payment",
+				NotifyURL:   "https://example.com/webhook",
+				UserInfo:    &order.UserInfo{UserID: "user", UserEmail: "user@example.com", UserTerminal: "WEB"},
+				PaymentInfo: payment,
+			}, nil)
+			if err != nil || !resp.IsSuccess() {
+				t.Fatalf("create failed: err=%v response=%+v", err, resp)
+			}
+			want := map[string]interface{}{"productName": "ONE_TIME_PAYMENT", "userPaymentAccessToken": tokens}
+			if tc.restrict != nil {
+				want["restrictAccessToken"] = false
+			}
+			if tc.mode != "" {
+				want["merchantInitiatedMode"] = tc.mode
+			}
+			if sent := transport.sentBody(t)["paymentInfo"]; !reflect.DeepEqual(sent, want) {
+				t.Fatalf("unexpected paymentInfo: %v", sent)
+			}
+
+			// Inquiry returns only the selected token.
+			want["userPaymentAccessToken"] = "token-B"
+			transport.data = map[string]interface{}{"paymentInfo": want}
+			inquiry, err := client.Order().Inquiry(ctx, &order.InquiryOrderParams{PaymentRequestID: "REQ-" + tc.name}, nil)
+			if err != nil || !inquiry.IsSuccess() || inquiry.GetData() == nil {
+				t.Fatalf("inquiry failed: err=%v response=%+v", err, inquiry)
+			}
+			selected := *payment
+			selected.UserPaymentAccessToken = "token-B"
+			if got := inquiry.GetData().PaymentInfo; !reflect.DeepEqual(got, &selected) {
+				t.Fatalf("unexpected inquiry paymentInfo: %+v", got)
+			}
+		})
 	}
 }
 

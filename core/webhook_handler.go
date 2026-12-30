@@ -14,11 +14,13 @@ import (
 
 // Webhook event types
 const (
-	EventPayment                   = "PAYMENT_NOTIFICATION"
-	EventRefund                    = "REFUND_NOTIFICATION"
-	EventSubscriptionStatus        = "SUBSCRIPTION_STATUS_NOTIFICATION"
-	EventSubscriptionPeriodChanged = "SUBSCRIPTION_PERIOD_CHANGED_NOTIFICATION"
-	EventSubscriptionChange        = "SUBSCRIPTION_CHANGE_NOTIFICATION"
+	EventPayment                          = "PAYMENT_NOTIFICATION"
+	EventRefund                           = "REFUND_NOTIFICATION"
+	EventSubscriptionStatus               = "SUBSCRIPTION_STATUS_NOTIFICATION"
+	EventSubscriptionPeriodChanged        = "SUBSCRIPTION_PERIOD_CHANGED_NOTIFICATION"
+	EventSubscriptionChange               = "SUBSCRIPTION_CHANGE_NOTIFICATION"
+	EventSubscriptionUpdate               = "SUBSCRIPTION_UPDATE_NOTIFICATION"
+	EventSubscriptionCancellationSchedule = "SUBSCRIPTION_CANCELLATION_SCHEDULE_NOTIFICATION"
 )
 
 // Order status values returned in PAYMENT_NOTIFICATION webhook and order query responses.
@@ -51,6 +53,7 @@ const (
 	SubscriptionStatusMerchantCancelled     = "MERCHANT_CANCELLED"     // Cancelled by merchant
 	SubscriptionStatusUserCancelled         = "USER_CANCELLED"         // Cancelled by user
 	SubscriptionStatusChannelCancelled      = "CHANNEL_CANCELLED"      // Cancelled by channel
+	SubscriptionStatusPlatformCancelled     = "PLATFORM_CANCELLED"     // Cancelled by platform
 	SubscriptionStatusExpired               = "EXPIRED"                // Subscription expired
 )
 
@@ -119,6 +122,8 @@ func (r FailureReason) String() string {
 
 // PaymentNotificationResult contains the result data of a payment notification.
 type PaymentNotificationResult struct {
+	OriginalAmount    string                         `json:"originalAmount,omitempty"`
+	MPPInfo           *order.MPPInfo                 `json:"mppInfo,omitempty"`
 	PaymentRequestID  string                         `json:"paymentRequestId,omitempty"`
 	MerchantOrderID   string                         `json:"merchantOrderId,omitempty"`
 	AcquiringOrderID  string                         `json:"acquiringOrderId,omitempty"`
@@ -154,24 +159,27 @@ type PaymentNotification struct {
 
 // RefundNotificationResult contains the result data of a refund notification.
 type RefundNotificationResult struct {
-	RefundRequestID        string                 `json:"refundRequestId,omitempty"`
-	MerchantRefundOrderID  string                 `json:"merchantRefundOrderId,omitempty"`
-	AcquiringOrderID       string                 `json:"acquiringOrderId,omitempty"`
-	AcquiringRefundOrderID string                 `json:"acquiringRefundOrderId,omitempty"`
-	OrigPaymentRequestID   string                 `json:"origPaymentRequestId,omitempty"`
-	RefundAmount           string                 `json:"refundAmount,omitempty"`
-	RefundStatus           string                 `json:"refundStatus,omitempty"`
-	RemainingRefundAmount  string                 `json:"remainingRefundAmount,omitempty"`
-	UserCurrency           string                 `json:"userCurrency,omitempty"`
-	FinalDealAmount        string                 `json:"finalDealAmount,omitempty"`
-	RefundReason           string                 `json:"refundReason,omitempty"`
-	RefundRequestedAt      string                 `json:"refundRequestedAt,omitempty"`
-	RefundUpdatedAt        string                 `json:"refundUpdatedAt,omitempty"`
-	RefundCompletedAt      string                 `json:"refundCompletedAt,omitempty"`
-	RefundFailedReason     FailureReason          `json:"refundFailedReason,omitempty"`
-	UserInfo               map[string]interface{} `json:"userInfo,omitempty"`
-	RefundSource           string                 `json:"refundSource,omitempty"`
-	ExtendInfo             string                 `json:"extendInfo,omitempty"`
+	MerchantID             string                         `json:"merchantId,omitempty"`
+	MerchantUserID         string                         `json:"merchantUserId,omitempty"`
+	SubscriptionInfo       *subscription.SubscriptionInfo `json:"subscriptionInfo,omitempty"`
+	RefundRequestID        string                         `json:"refundRequestId,omitempty"`
+	MerchantRefundOrderID  string                         `json:"merchantRefundOrderId,omitempty"`
+	AcquiringOrderID       string                         `json:"acquiringOrderId,omitempty"`
+	AcquiringRefundOrderID string                         `json:"acquiringRefundOrderId,omitempty"`
+	OrigPaymentRequestID   string                         `json:"origPaymentRequestId,omitempty"`
+	RefundAmount           string                         `json:"refundAmount,omitempty"`
+	RefundStatus           string                         `json:"refundStatus,omitempty"`
+	RemainingRefundAmount  string                         `json:"remainingRefundAmount,omitempty"`
+	UserCurrency           string                         `json:"userCurrency,omitempty"`
+	FinalDealAmount        string                         `json:"finalDealAmount,omitempty"`
+	RefundReason           string                         `json:"refundReason,omitempty"`
+	RefundRequestedAt      string                         `json:"refundRequestedAt,omitempty"`
+	RefundUpdatedAt        string                         `json:"refundUpdatedAt,omitempty"`
+	RefundCompletedAt      string                         `json:"refundCompletedAt,omitempty"`
+	RefundFailedReason     FailureReason                  `json:"refundFailedReason,omitempty"`
+	UserInfo               map[string]interface{}         `json:"userInfo,omitempty"`
+	RefundSource           string                         `json:"refundSource,omitempty"`
+	ExtendInfo             string                         `json:"extendInfo,omitempty"`
 }
 
 // RefundNotification represents a refund webhook notification.
@@ -181,8 +189,9 @@ type RefundNotification struct {
 }
 
 // SubscriptionNotificationResult contains the result data of a subscription notification.
-// Shared by SubscriptionStatusNotification and SubscriptionPeriodChangedNotification.
 type SubscriptionNotificationResult struct {
+	CancelReason              string                   `json:"cancelReason,omitempty"`
+	ScheduledCancelAt         string                   `json:"scheduledCancelAt,omitempty"`
 	SubscriptionRequest       string                   `json:"subscriptionRequest,omitempty"`
 	MerchantSubscriptionID    string                   `json:"merchantSubscriptionId,omitempty"`
 	SubscriptionID            string                   `json:"subscriptionId,omitempty"`
@@ -211,6 +220,12 @@ type SubscriptionStatusNotification struct {
 	EventType string                          `json:"eventType"`
 	Result    *SubscriptionNotificationResult `json:"result,omitempty"`
 }
+
+// SubscriptionUpdateNotification reports a pricing update.
+type SubscriptionUpdateNotification = SubscriptionStatusNotification
+
+// SubscriptionCancellationScheduleNotification reports a scheduled cancellation or revocation.
+type SubscriptionCancellationScheduleNotification = SubscriptionStatusNotification
 
 // SubscriptionPeriodChangedNotification represents a subscription period changed webhook notification.
 type SubscriptionPeriodChangedNotification struct {
@@ -318,8 +333,33 @@ func (h *WebhookHandler) OnSubscriptionChange(handler SubscriptionChangeHandler)
 	return h
 }
 
+// OnSubscriptionUpdate registers a pricing update callback. A nil handler leaves the registration unchanged.
+func (h *WebhookHandler) OnSubscriptionUpdate(handler func(*SubscriptionUpdateNotification)) *WebhookHandler {
+	return h.onSubscriptionEvent(EventSubscriptionUpdate, handler)
+}
+
+// OnSubscriptionCancellationSchedule registers a cancellation schedule callback. A nil handler leaves the registration unchanged.
+func (h *WebhookHandler) OnSubscriptionCancellationSchedule(handler func(*SubscriptionCancellationScheduleNotification)) *WebhookHandler {
+	return h.onSubscriptionEvent(EventSubscriptionCancellationSchedule, handler)
+}
+
+func (h *WebhookHandler) onSubscriptionEvent(event string, handler func(*SubscriptionStatusNotification)) *WebhookHandler {
+	if handler == nil {
+		return h
+	}
+	h.customEventHandlers[event] = func(raw json.RawMessage) error {
+		var notification SubscriptionStatusNotification
+		if err := json.Unmarshal(raw, &notification); err != nil {
+			return err
+		}
+		handler(&notification)
+		return nil
+	}
+	return h
+}
+
 // OnEvent registers an exact custom event name before serving callbacks.
-// A later registration replaces the same name. Built-in names use dedicated methods.
+// A later registration replaces the same name. The five original events require dedicated methods.
 func (h *WebhookHandler) OnEvent(eventType string, handler func(json.RawMessage) error) (*WebhookHandler, error) {
 	if strings.TrimSpace(eventType) == "" {
 		return nil, waffoerrors.NewWaffoError(waffoerrors.CodeUnexpectedError, "custom event name must not be blank")

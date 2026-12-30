@@ -184,6 +184,12 @@
       "enumClass": "com.waffo.types.subscription.SubscriptionStatus"
     },
     {
+      "class": "com.waffo.types.subscription.ResumeSubscriptionData",
+      "field": "subscriptionStatus",
+      "enum": "SubscriptionStatus",
+      "enumClass": "com.waffo.types.subscription.SubscriptionStatus"
+    },
+    {
       "class": "com.waffo.types.subscription.PaymentDetail",
       "field": "orderStatus",
       "enum": "SubscriptionOrderStatus",

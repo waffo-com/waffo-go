@@ -47,6 +47,7 @@ func TestWebhookHandlerPaymentNotification(t *testing.T) {
 			"orderStatus":      "PAY_SUCCESS",
 			"orderAmount":      "100.00",
 			"orderCurrency":    "USDC",
+			"subscriptionInfo": map[string]interface{}{"subscriptionEvent": "TOPUP_CHARGE"},
 			"x402Info": map[string]interface{}{
 				"x402Request":            true,
 				"paymentSignatureHeader": "x402-signature-value",
@@ -87,6 +88,10 @@ func TestWebhookHandlerPaymentNotification(t *testing.T) {
 		t.Errorf("Expected OrderStatus 'PAY_SUCCESS', got '%s'", receivedNotification.Result.OrderStatus)
 	}
 
+	if info := receivedNotification.Result.SubscriptionInfo; info == nil || info.SubscriptionEvent != "TOPUP_CHARGE" {
+		t.Errorf("Expected TOPUP_CHARGE in payment subscriptionInfo, got %+v", info)
+	}
+
 	if receivedNotification.Result.X402Info == nil {
 		t.Fatal("Expected x402Info to be parsed")
 	}
@@ -95,6 +100,18 @@ func TestWebhookHandlerPaymentNotification(t *testing.T) {
 	}
 	if receivedNotification.Result.X402Info.PaymentSignatureHeader != "x402-signature-value" {
 		t.Errorf("Expected x402 payment signature header, got %q", receivedNotification.Result.X402Info.PaymentSignatureHeader)
+	}
+}
+
+func TestWebhookHandlerPaymentMPPNotification(t *testing.T) {
+	handler, keys := createTestWebhookHandler(t)
+	var got *core.PaymentNotificationResult
+	handler.OnPayment(func(n *core.PaymentNotification) { got = n.Result })
+	body := `{"eventType":"PAYMENT_NOTIFICATION","result":{"acquiringOrderId":"A-1","orderStatus":"PAY_SUCCESS","originalAmount":"12.00","mppInfo":{"mppRequest":true,"mppResponse":"receipt"}}}`
+	result := handler.HandleWebhook(body, utils.MustSign(body, keys.PrivateKey))
+	if !result.Success || got == nil || got.AcquiringOrderID != "A-1" || got.OriginalAmount != "12.00" ||
+		got.MPPInfo == nil || got.MPPInfo.MPPResponse != "receipt" {
+		t.Fatalf("payment callback lost MPP fields: result=%+v payment=%+v", result, got)
 	}
 }
 
@@ -164,6 +181,10 @@ func TestWebhookHandlerRefundNotification(t *testing.T) {
 		if n.Result.RefundStatus != "ORDER_FULLY_REFUNDED" {
 			t.Errorf("Expected RefundStatus 'ORDER_FULLY_REFUNDED', got '%s'", n.Result.RefundStatus)
 		}
+		if n.Result.MerchantID != "M-1" || n.Result.MerchantUserID != "U-1" ||
+			n.Result.SubscriptionInfo == nil || n.Result.SubscriptionInfo.SubscriptionID != "SUB-1" {
+			t.Errorf("refund callback lost merchant or subscription fields: %+v", n.Result)
+		}
 	})
 
 	payload := map[string]interface{}{
@@ -173,6 +194,9 @@ func TestWebhookHandlerRefundNotification(t *testing.T) {
 			"refundRequestId":        "REFUND_REQ123",
 			"refundStatus":           "ORDER_FULLY_REFUNDED",
 			"refundAmount":           "100.00",
+			"merchantId":             "M-1",
+			"merchantUserId":         "U-1",
+			"subscriptionInfo":       map[string]interface{}{"subscriptionId": "SUB-1"},
 		},
 	}
 	payloadBytes, _ := json.Marshal(payload)
@@ -253,6 +277,9 @@ func TestWebhookHandlerSubscriptionStatusNotification(t *testing.T) {
 		if n.Result.SubscriptionStatus != "ACTIVE" {
 			t.Errorf("Expected SubscriptionStatus 'ACTIVE', got '%s'", n.Result.SubscriptionStatus)
 		}
+		if n.Result.ScheduledCancelAt != "2030-02-01T00:00:00Z" {
+			t.Errorf("unexpected scheduled cancellation: %q", n.Result.ScheduledCancelAt)
+		}
 	})
 
 	payload := map[string]interface{}{
@@ -260,6 +287,7 @@ func TestWebhookHandlerSubscriptionStatusNotification(t *testing.T) {
 		"result": map[string]interface{}{
 			"subscriptionId":     "SUB123",
 			"subscriptionStatus": "ACTIVE",
+			"scheduledCancelAt":  "2030-02-01T00:00:00Z",
 		},
 	}
 	payloadBytes, _ := json.Marshal(payload)
@@ -274,6 +302,30 @@ func TestWebhookHandlerSubscriptionStatusNotification(t *testing.T) {
 
 	if !handlerCalled {
 		t.Error("Subscription status handler should be called")
+	}
+}
+
+func TestWebhookHandlerSubscriptionEventRejectsInvalidResultAndHandlerPanic(t *testing.T) {
+	handler, keys := createTestWebhookHandler(t)
+	calls := 0
+	handler.OnSubscriptionUpdate(func(*core.SubscriptionUpdateNotification) { calls++ }).
+		OnSubscriptionCancellationSchedule(func(*core.SubscriptionCancellationScheduleNotification) {
+			calls++
+			panic("schedule not processed")
+		})
+	for _, tc := range []struct {
+		body  string
+		calls int
+	}{
+		{`{"eventType":"SUBSCRIPTION_UPDATE_NOTIFICATION","result":"invalid"}`, 0},
+		{`{"eventType":"SUBSCRIPTION_CANCELLATION_SCHEDULE_NOTIFICATION","result":{"subscriptionId":"S-1"}}`, 1},
+	} {
+		calls = 0
+		result := handler.HandleWebhook(tc.body, utils.MustSign(tc.body, keys.PrivateKey))
+		if result.Success || calls != tc.calls || result.ResponseBody != `{"message":"failed"}` ||
+			!utils.Verify(result.ResponseBody, result.ResponseSignature, keys.PublicKey) {
+			t.Fatalf("expected signed failure for %s, got %+v and %d calls", tc.body, result, calls)
+		}
 	}
 }
 
@@ -374,6 +426,9 @@ func TestWebhookHandlerSubscriptionStatusPriorityOverPayment(t *testing.T) {
 	paymentCalled := false
 	handler.OnSubscriptionStatus(func(n *core.SubscriptionStatusNotification) {
 		statusCalled = true
+		if n.Result == nil || n.Result.CancelReason != "CHARGEBACK_ALERT" {
+			t.Errorf("missing cancellation reason: %+v", n.Result)
+		}
 	}).OnSubscriptionPayment(func(n *core.SubscriptionStatusNotification) {
 		paymentCalled = true
 	})
@@ -382,7 +437,8 @@ func TestWebhookHandlerSubscriptionStatusPriorityOverPayment(t *testing.T) {
 		"eventType": "SUBSCRIPTION_STATUS_NOTIFICATION",
 		"result": map[string]interface{}{
 			"subscriptionId":     "SUB789",
-			"subscriptionStatus": "ACTIVE",
+			"subscriptionStatus": "PLATFORM_CANCELLED",
+			"cancelReason":       "CHARGEBACK_ALERT",
 		},
 	}
 	payloadBytes, _ := json.Marshal(payload)
